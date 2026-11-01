@@ -1,0 +1,17 @@
+{% extends 'base.html' %}{% load static %}{% block title %}Messages | MilanMatch Pro{% endblock %}{% block content %}
+<section class="page-intro"><p class="eyebrow"><i class="bi bi-chat-heart"></i> Your private conversations</p><h1>Messages.</h1><p>Private chats are available only after an interest request is accepted.</p></section>
+<div class="requests-list conversation-list">
+  {% for conversation in conversations %}
+    {% with member=conversation.other_member %}
+    <article class="request-card conversation-card">
+      <a class="request-avatar-link" href="{% url 'conversation_detail' member.id %}">{% if member.profile.photo %}<img src="{{ member.profile.photo.url }}" alt="Profile photo of {{ member.profile.display_name }}">{% else %}<img src="{% static member.profile.avatar %}" alt="Profile photo of {{ member.profile.display_name }}">{% endif %}</a>
+      <div class="request-member"><a href="{% url 'conversation_detail' member.id %}"><h2>{{ member.profile.display_name|default:member.username }}</h2></a><p>{% if conversation.latest_message %}{{ conversation.latest_message.body|truncatechars:100 }}{% else %}Your private conversation is ready.{% endif %}</p></div>
+      {% if conversation.unread_count %}<span class="chat-unread-badge">{{ conversation.unread_count }} unread</span>{% endif %}
+      <a class="btn btn-primary btn-sm" href="{% url 'conversation_detail' member.id %}"><i class="bi bi-chat-dots"></i> Open Chat</a>
+    </article>
+    {% endwith %}
+  {% empty %}
+    <div class="empty-state"><i class="bi bi-chat-heart"></i><h2>No conversations yet</h2><p>When you and another member accept an interest request, you can start a private chat here.</p><a class="btn btn-primary" href="{% url 'accepted_requests' %}">View accepted connections</a></div>
+  {% endfor %}
+</div>
+{% endblock %}

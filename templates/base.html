@@ -1,0 +1,48 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#a4084c">
+  <title>{% block title %}MilanMatch Pro{% endblock %}</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="{% static 'css/style.css' %}">
+  <link rel="stylesheet" href="{% static 'css/reference-theme.css' %}">
+  <link rel="stylesheet" href="{% static 'css/chat.css' %}">
+</head>
+<body class="{% block body_class %}{% endblock %}">
+<header class="topbar">
+  <a class="brand" href="{% url 'home' %}"><span class="brand-mark"><i class="bi bi-heart"></i></span>MilanMatch</a>
+  <button class="menu-toggle" type="button" aria-label="Toggle navigation" aria-expanded="false"><i class="bi bi-list"></i></button>
+  <nav class="site-nav">
+    {% if user.is_authenticated %}
+      <a href="{% url 'home' %}">Home</a><a href="{% url 'search_profiles' %}">Find Matches</a>
+      <a href="{% url 'dashboard' %}#compatibility-score">Compatibility</a><a href="{% url 'home' %}#how-it-works">About</a>
+      <a href="{% url 'dashboard' %}">Dashboard</a><a class="message-nav-link" href="{% url 'conversations' %}" aria-label="Messages{% if unread_message_count %}, {{ unread_message_count }} unread{% endif %}"><i class="bi bi-chat-dots-fill" aria-hidden="true"></i><span>Messages</span>{% if unread_message_count %}<span class="message-unread-badge">{{ unread_message_count }}</span>{% endif %}</a>
+      <a class="nav-avatar" href="{% url 'edit_profile' %}" aria-label="My profile">{% if user.profile %}{% if user.profile.photo %}<img src="{{ user.profile.photo.url }}" alt="Your profile photo">{% else %}<img src="{% static user.profile.avatar %}" alt="Sample profile photo">{% endif %}{% else %}<i class="bi bi-person-circle"></i>{% endif %}</a>
+    {% else %}
+      <a href="{% url 'home' %}">Home</a><a href="{% url 'search_profiles' %}">Find Matches</a>
+      <a href="{% url 'home' %}#compatibility">Compatibility</a><a href="{% url 'home' %}#how-it-works">About</a>
+      <a class="nav-login" href="{% url 'login' %}">Login</a><a class="nav-cta" href="{% url 'register' %}">Register</a>
+    {% endif %}
+  </nav>
+</header>
+<main class="page-shell">
+  {% if messages %}<div class="message-stack">{% for message in messages %}<div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show" role="status">{{ message }}<button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button></div>{% endfor %}</div>{% endif %}
+  {% block content %}{% endblock %}
+</main>
+{% if not request.resolver_match.url_name == 'dashboard' %}<footer class="site-footer">
+  <div class="footer-inner"><a class="brand footer-brand" href="{% url 'home' %}"><span class="brand-mark"><i class="bi bi-heart"></i></span>MilanMatch<span class="brand-pro">Pro</span></a><p>A thoughtful way to begin a meaningful connection.</p><span>OOASE mini-project · Fictional demo profiles only · Photos include reference crops and <a href="https://generated.photos" rel="noopener noreferrer">Generated Photos</a></span></div>
+</footer>{% endif %}
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+  const menuToggle = document.querySelector(".menu-toggle");
+  if (menuToggle) menuToggle.addEventListener("click", () => {
+    const nav = document.querySelector(".site-nav");
+    const open = nav.classList.toggle("is-open");
+    menuToggle.setAttribute("aria-expanded", String(open));
+  });
+</script>
+{% block scripts %}{% endblock %}
+</body></html>

@@ -1,0 +1,45 @@
+{% extends 'base.html' %}{% load static %}{% block title %}Your dashboard | MilanMatch{% endblock %}{% block body_class %}dashboard-body{% endblock %}{% block content %}
+<div class="reference-dashboard">
+  <aside class="dashboard-sidebar">
+    <div class="sidebar-member">
+      {% if profile %}{% if profile.photo %}<img class="sidebar-portrait" src="{{ profile.photo.url }}" alt="Your profile photo">{% else %}<img class="sidebar-portrait" src="{% static profile.avatar %}" alt="Sample profile photo">{% endif %}{% else %}<span class="sidebar-portrait sidebar-placeholder"><i class="bi bi-person"></i></span>{% endif %}
+      <b>{{ profile.display_name|default:user.username }}</b><span><i class="bi bi-circle-fill"></i> Online</span>
+    </div>
+    <nav class="sidebar-nav" aria-label="Member dashboard">
+      <a class="active" href="{% url 'dashboard' %}"><i class="bi bi-house-door-fill"></i> Dashboard</a>
+      <a href="{% url 'edit_profile' %}"><i class="bi bi-person-fill"></i> My Profile</a>
+      <a href="{% url 'search_profiles' %}"><i class="bi bi-heart-fill"></i> My Matches</a>
+      <a href="{% url 'received_requests' %}"><i class="bi bi-envelope-heart-fill"></i> Interests{% if incoming_count %}<span class="sidebar-count">{{ incoming_count }}</span>{% endif %}</a>
+      <a href="{% url 'notifications' %}"><i class="bi bi-bell-fill"></i> Updates{% if unread_count %}<span class="sidebar-count">{{ unread_count }}</span>{% endif %}</a>
+      <a href="{% url 'edit_profile' %}"><i class="bi bi-gear-fill"></i> Settings</a>
+      <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button type="submit"><i class="bi bi-box-arrow-right"></i> Logout</button></form>
+    </nav>
+    <div class="sidebar-caption">An introduction today.<br>A connection tomorrow.</div>
+  </aside>
+  <section class="dashboard-main">
+    <div class="reference-dashboard-heading"><div><p class="eyebrow">YOUR PERSONALIZED SUMMARY</p><h1><i class="bi bi-house-fill"></i> Dashboard</h1><p>Here's your personalized summary</p></div><a class="btn btn-primary" href="{% url 'search_profiles' %}"><i class="bi bi-search-heart"></i> Find Matches</a></div>
+    <section class="reference-stat-grid">
+      <a class="reference-stat-card" href="{% url 'search_profiles' %}"><i class="bi bi-heart-fill stat-pink"></i><b>{{ suggestion_count }}</b><span>Total Matches</span></a>
+      <a class="reference-stat-card" href="{% url 'accepted_requests' %}"><i class="bi bi-star-fill stat-gold"></i><b>{{ accepted_count }}</b><span>Accepted</span></a>
+      <a class="reference-stat-card" href="{% url 'sent_requests' %}"><i class="bi bi-send-fill stat-blue"></i><b>{{ outgoing_count }}</b><span>Sent Requests</span></a>
+      <a class="reference-stat-card" href="{% url 'edit_profile' %}"><i class="bi bi-bar-chart-fill stat-rose"></i><b>{{ profile.completion_percentage|default:0 }}%</b><span>Profile Score · {{ profile_views }} views</span></a>
+    </section>
+    <div class="reference-dashboard-grid">
+      <section class="reference-panel compatibility-panel" id="compatibility-score">
+        <div class="reference-panel-title"><h2>Your Compatibility Score</h2><span class="panel-info" title="Transparent rule-based demo score"><i class="bi bi-info-circle"></i></span></div>
+        {% if top_match %}{% if top_match.match.is_calculable %}<div class="score-ring" style="--score:{{ top_match.match.score }}%"><div><b>{{ top_match.match.score }}%</b></div></div><b class="score-compliment">{% if top_match.match.score >= 75 %}Excellent Match!{% elif top_match.match.score >= 45 %}Promising Match!{% else %}Your Match Score{% endif %}</b><p>Common interests: {{ top_match.match.common_interests|join:", "|default:"none yet" }}</p><small>{{ top_match.match.factors|join:" · " }}</small>{% else %}<div class="empty-state"><i class="bi bi-stars"></i><h3>Add profile details for a score</h3><p>Share your interests, education and profession to calculate compatibility.</p><a class="text-link" href="{% url 'edit_profile' %}">Complete your profile <i class="bi bi-arrow-right"></i></a></div>{% endif %}{% else %}<div class="empty-state"><i class="bi bi-stars"></i><h3>Find your compatibility</h3><p>Complete your profile to see suggested matches.</p></div>{% endif %}
+        <a class="text-link score-link" href="{% url 'search_profiles' %}">How we calculate matches <i class="bi bi-arrow-right"></i></a>
+      </section>
+      <section class="reference-panel recommendation-panel">
+        <div class="reference-panel-title"><h2>Daily Recommendations</h2><a href="{% url 'search_profiles' %}" class="text-link">See more <i class="bi bi-arrow-right"></i></a></div>
+        {% for p in recommendations %}<article class="reference-recommendation"><a href="{% url 'profile_detail' p.user.id %}">{% if p.photo %}<img src="{{ p.photo.url }}" alt="Profile photo of {{ p.display_name }}">{% else %}<img src="{% static p.avatar %}" alt="Fictional adult profile portrait of {{ p.display_name }}">{% endif %}</a><div class="reference-recommendation-copy"><a href="{% url 'profile_detail' p.user.id %}"><b>{{ p.display_name }}</b></a><span>{{ p.age }} yrs | {{ p.city }}</span><small>{{ p.education }} · {{ p.profession }}</small><small><i class="bi bi-translate"></i> {{ p.languages }} · <i class="bi bi-heart"></i> {{ p.interest_list|slice:":2"|join:", " }}</small><small>{% if p.match.common_interests %}Shared: {{ p.match.common_interests|join:", " }}{% else %}{{ p.match.factors|join:" · " }}{% endif %}</small></div><span class="recommendation-score">{% if p.match.is_calculable %}{{ p.match.score }}%<small>Match</small>{% else %}—<small>Add details</small>{% endif %}</span><div class="reference-recommendation-actions"><a class="btn btn-outline-primary" href="{% url 'profile_detail' p.user.id %}">View Profile</a>{% if p.request_status %}<button class="btn btn-muted" disabled>{{ p.request_status }}</button>{% else %}<form method="post" action="{% url 'send_interest' p.user.id %}">{% csrf_token %}<button class="btn btn-primary" type="submit">Send Interest</button></form>{% endif %}</div></article>{% empty %}<div class="empty-state"><i class="bi bi-heart"></i><h3>Recommendations appear here</h3><p>Seed sample profiles and complete your profile to get started.</p></div>{% endfor %}
+      </section>
+    </div>
+    <section class="reference-panel dashboard-requests">
+      <div class="reference-panel-title"><h2>Recent Interests</h2><a href="{% url 'received_requests' %}" class="text-link">All requests <i class="bi bi-arrow-right"></i></a></div>
+      {% for item in incoming %}<div class="reference-request-row">{% if item.sender.profile %}{% if item.sender.profile.photo %}<img src="{{ item.sender.profile.photo.url }}" alt="Profile photo of {{ item.sender.profile.display_name }}">{% else %}<img src="{% static item.sender.profile.avatar %}" alt="Sample portrait of {{ item.sender.profile.display_name }}">{% endif %}{% endif %}<div><b>{{ item.sender.profile.display_name|default:item.sender.username }}</b><small>{{ item.sender.profile.city|default:"Member" }}</small></div><span class="status-chip status-{{ item.status|lower }}">{{ item.status }}</span><a class="text-link" href="{% url 'received_requests' %}">Review</a></div>{% empty %}<p class="muted-copy">Your incoming interest requests will appear here.</p>{% endfor %}
+    </section>
+    <p class="dashboard-disclaimer">Demo compatibility is a transparent rule-based guide—not a scientific prediction. Fictional profile photos use the supplied design reference and synthetic images from <a href="https://generated.photos" rel="noopener noreferrer">Generated Photos</a>.</p>
+  </section>
+</div>
+{% endblock %}

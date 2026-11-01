@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 520" role="img" aria-labelledby="title">
+  <title id="title">Original illustration of a fictional couple</title>
+  <defs>
+    <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#f8e6e9"/><stop offset="1" stop-color="#f9f0e5"/></linearGradient>
+    <linearGradient id="dress" x2="0" y2="1"><stop stop-color="#c26781"/><stop offset="1" stop-color="#762d48"/></linearGradient>
+    <linearGradient id="coat" x2="0" y2="1"><stop stop-color="#526b69"/><stop offset="1" stop-color="#334744"/></linearGradient>
+  </defs>
+  <circle cx="320" cy="260" r="220" fill="url(#bg)"/>
+  <circle cx="102" cy="156" r="25" fill="#fff" opacity=".65"/><circle cx="515" cy="120" r="17" fill="#fff" opacity=".7"/>
+  <path d="M92 449c22-85 76-128 158-128s141 43 159 128v46H92z" fill="url(#dress)"/>
+  <path d="M303 449c17-85 65-128 147-128s132 43 151 128v46H303z" fill="url(#coat)"/>
+  <path d="M197 337c-6-44 10-76 50-92 41 16 58 48 52 92l-49 57z" fill="#f3c7ae"/>
+  <path d="M400 337c-6-44 10-76 50-92 41 16 58 48 52 92l-49 57z" fill="#bd8265"/>
+  <path d="M171 180c4-80 40-116 92-116 63 0 99 45 93 122l-14 91c-9 43-42 71-80 71-42 0-73-28-82-75z" fill="#f3c7ae"/>
+  <path d="M168 194c-17-90 17-149 91-149 61 0 103 43 100 117-18-8-28-31-31-54-29 34-82 54-152 58l-1 35z" fill="#302630"/>
+  <path d="M339 180c3-80 39-116 92-116 63 0 99 45 93 122l-14 91c-9 43-42 71-80 71-42 0-73-28-82-75z" fill="#bd8265"/>
+  <path d="M337 195c-17-90 17-150 91-150 62 0 104 44 99 119-19-7-31-30-34-54-26 35-77 56-153 59l-1 26z" fill="#242b2c"/>
+  <path d="M215 227q15-12 30 0M278 227q15-12 30 0M382 227q15-12 30 0M445 227q15-12 30 0" fill="none" stroke="#573c39" stroke-width="5" stroke-linecap="round"/>
+  <path d="M235 267q23 19 46 0M402 267q23 19 46 0" fill="none" stroke="#a95761" stroke-width="4" stroke-linecap="round"/>
+  <path d="M320 304c-25-30-68-5-51 26 12 22 51 46 51 46s39-24 51-46c17-31-26-56-51-26z" fill="#fff" opacity=".88"/>
+  <path d="M170 465q80-37 153 0M315 465q81-37 154 0" fill="none" stroke="#ffffff" stroke-width="5" opacity=".25"/>
+</svg>

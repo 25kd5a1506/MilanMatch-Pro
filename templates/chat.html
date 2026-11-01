@@ -1,0 +1,77 @@
+{% extends 'base.html' %}{% load static %}{% block title %}Messages | MilanMatch Pro{% endblock %}{% block body_class %}messages-page{% endblock %}{% block content %}
+<section class="page-intro messages-heading"><div><p class="eyebrow"><i class="bi bi-chat-dots-fill"></i> Your private connections</p><h1>Messages.</h1></div><p>Only accepted connections can chat.</p></section>
+{% if connection_celebration %}
+<aside class="connection-celebration" id="connection-celebration" role="status" aria-live="polite" aria-label="Connection celebration">
+  <div class="celebration-hearts" aria-hidden="true">
+    <i class="bi bi-heart-fill celebration-heart celebration-heart-one"></i><i class="bi bi-heart-fill celebration-heart celebration-heart-two"></i>
+    <i class="bi bi-heart-fill celebration-heart celebration-heart-three"></i><i class="bi bi-heart-fill celebration-heart celebration-heart-four"></i>
+    <i class="bi bi-heart-fill celebration-heart celebration-heart-five"></i><i class="bi bi-heart-fill celebration-heart celebration-heart-six"></i>
+    <i class="bi bi-stars celebration-sparkle celebration-sparkle-one"></i><i class="bi bi-stars celebration-sparkle celebration-sparkle-two"></i>
+    <i class="bi bi-stars celebration-sparkle celebration-sparkle-three"></i><i class="bi bi-stars celebration-sparkle celebration-sparkle-four"></i>
+  </div>
+  <button class="celebration-close" type="button" aria-label="Dismiss connection celebration"><i class="bi bi-x-lg"></i></button>
+  <p class="celebration-kicker"><i class="bi bi-heart-fill" aria-hidden="true"></i> A lovely beginning</p>
+  <h2><i class="bi bi-heart-fill" aria-hidden="true"></i> You're Connected!</h2>
+  <p class="celebration-copy">Your connection with <strong>{{ connection_celebration.member_name }}</strong> is now mutual.</p>
+  <p class="celebration-invitation">Start a conversation <span aria-hidden="true">❤️</span></p>
+  <a class="btn btn-primary celebration-message-button" href="{% url 'conversation_detail' member.id %}"><i class="bi bi-chat-dots-fill" aria-hidden="true"></i> Message Now</a>
+</aside>
+{% endif %}
+<section class="dm-shell" aria-label="Direct messages">
+  <aside class="dm-sidebar">
+    <header class="dm-sidebar-header"><h2>Chats</h2><span class="dm-total-count">{{ conversations|length }}</span></header>
+    <form class="dm-search" method="get" action="{% url 'conversations' %}">
+      <i class="bi bi-search"></i><label class="visually-hidden" for="conversation-search">Search conversations</label>
+      <input id="conversation-search" type="search" name="q" value="{{ search_query }}" placeholder="Search conversations">
+    </form>
+    <nav class="dm-conversation-list" aria-label="Accepted connections">
+      {% for conversation in conversations %}
+        {% with member=conversation.other_member %}
+          <a class="dm-conversation {% if active_conversation.pk == conversation.pk %}is-active{% endif %}" href="{% url 'conversation_detail' member.id %}">
+            <span class="dm-avatar-wrap">{% if member.profile.photo %}<img class="dm-avatar" src="{{ member.profile.photo.url }}" alt="">{% else %}<img class="dm-avatar" src="{% static member.profile.avatar %}" alt="">{% endif %}</span>
+            <span class="dm-conversation-copy"><b>{{ member.profile.display_name|default:member.username }}</b><small>{% if conversation.latest_message %}{% if conversation.latest_message.sender_id == user.id %}You: {% endif %}{{ conversation.latest_message.body|truncatechars:48 }}{% else %}You are now connected! Say hello.{% endif %}</small></span>
+            <span class="dm-conversation-meta">{% if conversation.latest_message %}<time datetime="{{ conversation.latest_message.created_at|date:'c' }}">{{ conversation.latest_message.created_at|date:"g:i A" }}</time>{% endif %}{% if conversation.unread_count %}<i class="dm-unread-dot" aria-label="{{ conversation.unread_count }} unread messages">{{ conversation.unread_count }}</i>{% endif %}</span>
+          </a>
+        {% endwith %}
+      {% empty %}
+        <div class="dm-list-empty"><i class="bi bi-chat-heart"></i><p>{% if search_query %}No conversations match that search.{% else %}Accepted connections will appear here. Accept or receive an accepted request to start messaging.{% endif %}</p></div>
+      {% endfor %}
+    </nav>
+  </aside>
+  <section class="dm-chat-panel" aria-label="{% if member %}Chat with {{ member.profile.display_name|default:member.username }}{% else %}Select a conversation{% endif %}">
+    {% if active_conversation %}
+      <header class="dm-chat-header">
+        {% if member.profile.photo %}<img class="dm-chat-avatar" src="{{ member.profile.photo.url }}" alt="">{% else %}<img class="dm-chat-avatar" src="{% static member.profile.avatar %}" alt="">{% endif %}
+        <div><h2>{{ member.profile.display_name|default:member.username }}</h2><p><i class="bi bi-shield-lock"></i> Accepted connection · Private chat</p></div>
+        <a class="btn btn-outline-primary dm-view-profile" href="{% url 'profile_detail' member.id %}">View Profile</a>
+      </header>
+      <div class="dm-message-history" id="dm-message-history" aria-live="polite">
+        {% for item in items %}
+          <article class="dm-message {% if item.sender_id == user.id %}dm-message-outgoing{% else %}dm-message-incoming{% endif %}">
+            <p>{{ item.body }}</p><time datetime="{{ item.created_at|date:'c' }}">{{ item.created_at|date:"M j · g:i A" }}</time>
+          </article>
+        {% empty %}
+          <div class="dm-welcome"><span><i class="bi bi-chat-heart"></i></span><h3>You are now connected!</h3><p>Start a thoughtful conversation with {{ member.profile.display_name|default:member.username }}.</p></div>
+        {% endfor %}
+      </div>
+      <form class="dm-compose" method="post" action="{% url 'conversation_detail' member.id %}">
+        {% csrf_token %}
+        <label class="visually-hidden" for="{{ form.body.id_for_label }}">Your message</label>
+        {{ form.body }}
+        {% for error in form.body.errors %}<small class="chat-form-error">{{ error }}</small>{% endfor %}
+        <button class="btn btn-primary" type="submit" aria-label="Send message"><i class="bi bi-send-fill"></i><span>Send</span></button>
+      </form>
+    {% else %}
+      <div class="dm-select-prompt"><span><i class="bi bi-chat-dots"></i></span><h2>Your conversations</h2><p>Select an accepted connection to open your private chat.</p></div>
+    {% endif %}
+  </section>
+</section>
+{% endblock %}
+{% block scripts %}<script>
+  const historyPanel = document.getElementById("dm-message-history");
+  if (historyPanel) historyPanel.scrollTop = historyPanel.scrollHeight;
+  const celebration = document.getElementById("connection-celebration");
+  if (celebration) {
+    celebration.querySelector(".celebration-close").addEventListener("click", () => celebration.remove());
+  }
+</script>{% endblock %}

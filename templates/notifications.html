@@ -1,0 +1,4 @@
+{% extends 'base.html' %}{% block title %}Updates | MilanMatch Pro{% endblock %}{% block content %}
+<section class="page-intro"><p class="eyebrow">Your updates</p><h1>Notifications.</h1><p>Stay up to date with interest requests and new connections.</p></section>
+<div class="notification-list">{% for note in notifications %}<article class="notification-card"><span class="notification-icon"><i class="bi bi-heart-fill"></i></span><div><p>{{ note.message }}</p><small>{{ note.created_at|date:"M j, Y · g:i A" }}</small></div>{% if note.actor %}<a href="{% url 'profile_detail' note.actor.id %}" class="text-link">View <i class="bi bi-arrow-right"></i></a>{% endif %}</article>{% empty %}<div class="empty-state"><i class="bi bi-bell"></i><h2>You're all caught up</h2><p>We'll let you know when there's something new.</p></div>{% endfor %}</div>
+{% endblock %}

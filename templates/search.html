@@ -1,0 +1,30 @@
+{% extends 'base.html' %}{% load static %}{% block title %}Find Your Matches | MilanMatch Pro{% endblock %}{% block content %}
+<section class="page-intro match-page-intro"><p class="eyebrow"><i class="bi bi-search-heart"></i> Thoughtful introductions</p><h1>Find Your Matches</h1><p>Discover compatible profiles based on your preferences.</p></section>
+<form class="filter-panel reference-filter-panel" method="get">
+  <div class="reference-filter-row">
+    <label class="filter-field"><span>Age Range</span><select name="age_range"><option value="any" {% if selected_age_range == "any" %}selected{% endif %}>Any age</option><option value="18-30" {% if selected_age_range == "18-30" %}selected{% endif %}>18 - 30</option><option value="18-35" {% if selected_age_range == "18-35" %}selected{% endif %}>18 - 35</option><option value="25-40" {% if selected_age_range == "25-40" %}selected{% endif %}>25 - 40</option><option value="30-50" {% if selected_age_range == "30-50" %}selected{% endif %}>30 - 50</option></select></label>
+    <label class="filter-field"><span>Education</span><input name="education" value="{{ filters.education }}" placeholder="Any"></label>
+    <label class="filter-field"><span>Profession</span><input name="profession" value="{{ filters.profession }}" placeholder="Any"></label>
+    <label class="filter-field"><span>City</span><input name="city" value="{{ filters.city }}" placeholder="Any"></label>
+    <button class="btn btn-primary filter-search-button" type="submit"><i class="bi bi-search"></i> Search</button>
+  </div>
+  <details class="advanced-filter-options"><summary>More filters</summary><div class="advanced-filter-grid">
+    <label class="filter-field"><span>Name or keyword</span><input name="q" value="{{ filters.q }}" placeholder="Name, city, profession or education"></label>
+    <label class="filter-field"><span>Gender</span><select name="gender"><option value="">All</option>{% for key,label in gender_choices %}<option value="{{ key }}" {% if filters.gender == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <label class="filter-field"><span>Shared interest</span><input name="interests" value="{{ filters.interests }}" placeholder="e.g. hiking"></label>
+    <label class="filter-field"><span>Language</span><input name="languages" value="{{ filters.languages }}" placeholder="e.g. Telugu"></label>
+    <label class="filter-field"><span>Minimum age</span><input type="number" min="18" max="100" name="min_age" value="{{ filters.min_age }}" placeholder="18"></label>
+    <label class="filter-field"><span>Maximum age</span><input type="number" min="18" max="100" name="max_age" value="{{ filters.max_age }}" placeholder="Any"></label>
+  </div><div class="filter-actions"><a class="text-link" href="{% url 'search_profiles' %}">Clear filters</a></div></details>
+</form>
+<div class="results-heading"><h2>{{ profiles|length }} introduction{{ profiles|length|pluralize }}</h2><span>Compatibility scores explain what you have in common.</span></div>
+<div class="profile-grid">{% for p in profiles %}<article class="profile-card discover-card">
+  <div class="portrait-link"><a href="{% url 'profile_detail' p.user.id %}">{% if p.photo %}<img class="portrait" src="{{ p.photo.url }}" alt="Profile photo of {{ p.display_name }}">{% else %}<img class="portrait" src="{% static p.avatar %}" alt="AI-generated fictional adult portrait of {{ p.display_name }}">{% endif %}</a><span class="verified-badge"><i class="bi bi-patch-check-fill"></i> Verified</span><span class="score-badge">{% if p.match.is_calculable %}{{ p.match.score }}%<small>Match</small>{% else %}—<small>Add details</small>{% endif %}</span></div>
+  <div class="profile-card-body"><div class="card-title-row"><h3>{{ p.display_name }}</h3><span class="card-age">{{ p.age }} yrs</span></div><p class="profile-location"><i class="bi bi-geo-alt"></i> {{ p.city }}</p><p class="card-education"><i class="bi bi-mortarboard"></i> {{ p.education }}{% if p.profession %} · {{ p.profession }}{% endif %}</p>
+    <div class="tag-row"><span class="interest-tag"><i class="bi bi-translate"></i> {{ p.languages }}</span>{% for interest in p.interest_list|slice:":2" %}<span class="interest-tag">{{ interest }}</span>{% empty %}<span class="interest-tag">Getting to know me</span>{% endfor %}</div>
+    <p class="card-match-note">{{ p.match.factors|join:" · " }}{% if p.match.common_interests %} · Shared: {{ p.match.common_interests|join:", " }}{% endif %}</p>
+    <div class="card-actions"><a class="btn btn-outline-primary" href="{% url 'profile_detail' p.user.id %}">View Profile</a>{% if p.request_status %}<button class="btn btn-muted" disabled>{{ p.request_status }}</button>{% else %}<form method="post" action="{% url 'send_interest' p.user.id %}">{% csrf_token %}<button class="btn btn-primary" type="submit">Send Interest</button></form>{% endif %}</div>
+    <form method="post" action="{% url 'toggle_favourite' p.id %}" class="favorite-form">{% csrf_token %}<button type="submit" class="favorite-button {% if p.is_favourite %}is-favourite{% endif %}"><i class="bi bi-bookmark-heart{% if p.is_favourite %}-fill{% endif %}"></i> {% if p.is_favourite %}Shortlisted{% else %}Add to shortlist{% endif %}</button></form>
+  </div>
+</article>{% empty %}<div class="empty-state empty-wide"><i class="bi bi-search-heart"></i><h2>No introductions found</h2><p>Try broadening your filters. Your next great conversation may be just outside your search.</p><a class="btn btn-outline-primary" href="{% url 'search_profiles' %}">Clear all filters</a></div>{% endfor %}</div>
+{% endblock %}
