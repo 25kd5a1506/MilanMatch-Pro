@@ -90,7 +90,9 @@ def register(request):
         form = RegistrationForm()
     registration_fields = [
         form[name]
-        for name in ("display_name", "email", "password1", "password2", "gender", "date_of_birth")
+        for name in (
+            "display_name", "email", "username", "password1", "password2", "gender", "date_of_birth"
+        )
     ]
     return render(
         request,
