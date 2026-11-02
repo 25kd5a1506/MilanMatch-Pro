@@ -1,9 +1,13 @@
+import logging
+
 from django.contrib import messages
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
-from django.db import IntegrityError, transaction
+from django.conf import settings
+from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models import Q
+from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -14,12 +18,54 @@ from .matching import compatibility
 from .models import Conversation, Favourite, Interest, Message, Notification, Profile, ProfileView
 
 
+logger = logging.getLogger(__name__)
+
+
+def _set_request_statuses(profiles, user):
+    profile_user_ids = [profile.user_id for profile in profiles]
+    if not profile_user_ids:
+        return
+    requests_by_member = {}
+    requests = Interest.objects.filter(
+        Q(sender=user, receiver_id__in=profile_user_ids)
+        | Q(receiver=user, sender_id__in=profile_user_ids)
+    ).only("sender_id", "receiver_id", "status")
+    for interest in requests:
+        if interest.sender_id == user.id:
+            member_id = interest.receiver_id
+            status = interest.status
+        else:
+            member_id = interest.sender_id
+            status = "Interest Received" if interest.status == "Pending" else interest.status
+        requests_by_member[member_id] = status
+    for profile in profiles:
+        profile.request_status = requests_by_member.get(profile.user_id, "")
+
+
+def _wants_json(request):
+    return (
+        "application/json" in request.headers.get("Accept", "")
+        or request.headers.get("X-Requested-With") == "XMLHttpRequest"
+    )
+
+
+def _fictional_profiles(queryset):
+    if settings.PUBLIC_DEMO_MODE:
+        return queryset.filter(user__username__startswith="sample_")
+    return queryset
+
+
 def home(request):
-    featured = Profile.objects.filter(is_visible=True).select_related("user")[:6]
+    featured = _fictional_profiles(
+        Profile.objects.filter(is_visible=True).select_related("user")
+    )[:6]
     return render(request, "home.html", {"featured": featured})
 
 
 def register(request):
+    if settings.PUBLIC_DEMO_MODE:
+        messages.info(request, "Registration is disabled for this fictional demonstration.")
+        return redirect("login")
     if request.method == "POST":
         form = RegistrationForm(request.POST)
         if form.is_valid():
@@ -73,10 +119,13 @@ def dashboard(request):
     ).exclude(sender=request.user).count()
     recommendations = []
     if profile:
-        candidates = Profile.objects.filter(is_visible=True).exclude(user=request.user).select_related("user")
+        candidates = _fictional_profiles(
+            Profile.objects.filter(is_visible=True).exclude(user=request.user).select_related("user")
+        )
         for candidate in candidates:
             candidate.match = compatibility(profile, candidate)
         recommendations = sorted(candidates, key=lambda item: item.match["score"], reverse=True)[:3]
+        _set_request_statuses(recommendations, request.user)
     top_match = recommendations[0] if recommendations else None
     return render(request, "dashboard.html", {
         "profile": profile,
@@ -85,7 +134,9 @@ def dashboard(request):
         "accepted_count": accepted_count,
         "incoming_count": incoming_count,
         "outgoing_count": outgoing_count,
-        "suggestion_count": Profile.objects.filter(is_visible=True).exclude(user=request.user).count(),
+        "suggestion_count": _fictional_profiles(
+            Profile.objects.filter(is_visible=True).exclude(user=request.user)
+        ).count(),
         "recommendations": recommendations,
         "top_match": top_match,
         "unread_count": request.user.notifications.filter(is_read=False).count(),
@@ -96,6 +147,9 @@ def dashboard(request):
 
 @login_required
 def edit_profile(request):
+    if settings.PUBLIC_DEMO_MODE:
+        messages.info(request, "Fictional sample profiles are read-only in this public demonstration.")
+        return redirect("dashboard")
     profile = Profile.objects.filter(user=request.user).first()
     if request.method == "POST":
         form = ProfileForm(request.POST, request.FILES, instance=profile)
@@ -116,7 +170,9 @@ def search_profiles(request):
     if not own_profile:
         messages.info(request, "Complete your profile before searching for matches.")
         return redirect("edit_profile")
-    queryset = Profile.objects.filter(is_visible=True).exclude(user=request.user).select_related("user")
+    queryset = _fictional_profiles(
+        Profile.objects.filter(is_visible=True).exclude(user=request.user).select_related("user")
+    )
     params = request.GET
     q, city = params.get("q", "").strip(), params.get("city", "").strip()
     education, profession = params.get("education", "").strip(), params.get("profession", "").strip()
@@ -156,12 +212,11 @@ def search_profiles(request):
     if max_age.isdigit():
         profiles = [person for person in profiles if person.age <= int(max_age)]
 
-    sent = {item.receiver_id: item.status for item in Interest.objects.filter(sender=request.user)}
     favourites = set(Favourite.objects.filter(user=request.user).values_list("profile_id", flat=True))
     for candidate in profiles:
         candidate.match = compatibility(own_profile, candidate)
-        candidate.request_status = sent.get(candidate.user_id, "")
         candidate.is_favourite = candidate.pk in favourites
+    _set_request_statuses(profiles, request.user)
     return render(request, "search.html", {
         "profiles": profiles, "filters": params,
         "gender_choices": Profile.GENDER_CHOICES,
@@ -171,7 +226,10 @@ def search_profiles(request):
 
 @login_required
 def profile_detail(request, user_id):
-    profile = get_object_or_404(Profile.objects.select_related("user"), user_id=user_id)
+    profile = get_object_or_404(
+        _fictional_profiles(Profile.objects.select_related("user")),
+        user_id=user_id,
+    )
     if not profile.is_visible and profile.user_id != request.user.id:
         messages.info(request, "This member has made their profile private.")
         return redirect("search_profiles")
@@ -191,27 +249,101 @@ def profile_detail(request, user_id):
 @login_required
 @require_POST
 def send_interest(request, user_id):
+    wants_json = _wants_json(request)
     if not Profile.objects.filter(user=request.user).exists():
-        messages.info(request, "Complete your profile before sending an interest request.")
+        message = "Complete your profile before sending an interest request."
+        if wants_json:
+            return JsonResponse({"ok": False, "message": message}, status=400)
+        messages.info(request, message)
         return redirect("edit_profile")
-    receiver = get_object_or_404(User, id=user_id)
-    if receiver == request.user or not Profile.objects.filter(user=receiver, is_visible=True).exists():
-        messages.error(request, "That profile is not available.")
+    if settings.PUBLIC_DEMO_MODE and not request.user.username.startswith("sample_"):
+        if wants_json:
+            return JsonResponse(
+                {"ok": False, "message": "Only fictional sample accounts can send requests."},
+                status=403,
+            )
+        messages.error(request, "Only fictional sample accounts can send requests.")
         return redirect("search_profiles")
+    receiver = User.objects.filter(id=user_id).first()
+    if receiver is None:
+        if wants_json:
+            return JsonResponse({"ok": False, "message": "That profile is not available."}, status=404)
+        raise Http404("That profile is not available.")
+    if receiver == request.user or not Profile.objects.filter(user=receiver, is_visible=True).exists():
+        message = "That profile is not available."
+        if wants_json:
+            return JsonResponse({"ok": False, "message": message}, status=404)
+        messages.error(request, message)
+        return redirect("search_profiles")
+    lower_id, higher_id = sorted((request.user.id, receiver.id))
+    pair_key = f"{lower_id}:{higher_id}"
     try:
         with transaction.atomic():
-            interest, created = Interest.objects.get_or_create(sender=request.user, receiver=receiver)
+            interest, created = Interest.objects.get_or_create(
+                pair_key=pair_key,
+                defaults={"sender": request.user, "receiver": receiver},
+            )
             if created:
                 Notification.objects.create(
                     user=receiver, actor=request.user,
                     message=f"{request.user.username} sent you an interest request.",
                 )
     except IntegrityError:
+        try:
+            interest = Interest.objects.filter(pair_key=pair_key).first()
+        except DatabaseError:
+            logger.exception(
+                "Could not check the status of an interest request from user %s to user %s.",
+                request.user.pk,
+                receiver.pk,
+            )
+            message = "We couldn't send your interest request right now. Please try again."
+            if wants_json:
+                return JsonResponse({"ok": False, "message": message}, status=503)
+            messages.error(request, message)
+            return redirect("search_profiles")
+        if interest is None:
+            logger.exception(
+                "Failed to save interest request from user %s to user %s.",
+                request.user.pk,
+                receiver.pk,
+            )
+            message = "We couldn't send your interest request right now. Please try again."
+            if wants_json:
+                return JsonResponse({"ok": False, "message": message}, status=500)
+            messages.error(request, message)
+            return redirect("search_profiles")
         created = False
+    except DatabaseError:
+        logger.exception(
+            "Failed to save interest request from user %s to user %s.",
+            request.user.pk,
+            receiver.pk,
+        )
+        message = "We couldn't send your interest request right now. Please try again."
+        if wants_json:
+            return JsonResponse({"ok": False, "message": message}, status=503)
+        messages.error(request, message)
+        return redirect("search_profiles")
+    is_outgoing = interest.sender_id == request.user.id
     if created:
-        messages.success(request, "Your interest request has been sent.")
+        message = "Interest sent successfully!"
+    elif is_outgoing:
+        message = "You have already sent an interest request to this member."
     else:
-        messages.info(request, "You have already sent an interest request to this member.")
+        message = "This member has already sent you an interest request."
+    if wants_json:
+        return JsonResponse({
+            "ok": is_outgoing,
+            "created": created,
+            "direction": "sent" if is_outgoing else "received",
+            "request_status": interest.status,
+            "message": message,
+        }, status=200 if is_outgoing else 409)
+    if created:
+        messages.success(request, message)
+    else:
+        messages.info(request, message)
     referer = request.META.get("HTTP_REFERER", "")
     if referer and url_has_allowed_host_and_scheme(referer, allowed_hosts={request.get_host()}):
         return redirect(referer)
@@ -221,7 +353,10 @@ def send_interest(request, user_id):
 @login_required
 @require_POST
 def update_interest(request, interest_id, action):
-    interest = get_object_or_404(Interest, id=interest_id, receiver=request.user)
+    interests = Interest.objects.all()
+    if settings.PUBLIC_DEMO_MODE:
+        interests = interests.filter(sender__username__startswith="sample_")
+    interest = get_object_or_404(interests, id=interest_id, receiver=request.user)
     if action not in ("accept", "decline") or interest.status != "Pending":
         messages.error(request, "This request can no longer be updated.")
         return redirect("received_requests")
@@ -252,18 +387,24 @@ def update_interest(request, interest_id, action):
 
 @login_required
 def request_list(request, kind):
+    request_items = Interest.objects.all()
+    if settings.PUBLIC_DEMO_MODE:
+        request_items = request_items.filter(
+            sender__username__startswith="sample_",
+            receiver__username__startswith="sample_",
+        )
     if kind == "received":
-        items = Interest.objects.filter(
+        items = request_items.filter(
             receiver=request.user, status="Pending"
         ).select_related("sender", "sender__profile")
         title = "Received requests"
     elif kind == "sent":
-        items = Interest.objects.filter(
-            sender=request.user, status="Pending"
+        items = request_items.filter(
+            sender=request.user
         ).select_related("receiver", "receiver__profile")
         title = "Sent requests"
     else:
-        accepted = Interest.objects.filter(
+        accepted = request_items.filter(
             Q(sender=request.user) | Q(receiver=request.user), status="Accepted"
         ).select_related("sender", "receiver", "sender__profile", "receiver__profile").order_by(
             "created_at", "pk"
@@ -289,7 +430,13 @@ def conversation_detail(request, user_id):
 
 
 def conversation_inbox(request, user_id=None):
-    accepted = Interest.objects.filter(status="Accepted").filter(
+    accepted_requests = Interest.objects.all()
+    if settings.PUBLIC_DEMO_MODE:
+        accepted_requests = accepted_requests.filter(
+            sender__username__startswith="sample_",
+            receiver__username__startswith="sample_",
+        )
+    accepted = accepted_requests.filter(status="Accepted").filter(
         Q(sender=request.user) | Q(receiver=request.user)
     ).select_related(
         "sender", "receiver", "sender__profile", "receiver__profile",
@@ -332,7 +479,7 @@ def conversation_inbox(request, user_id=None):
         active_conversation = conversations_by_user.get(user_id)
         if active_conversation is None:
             connection = get_object_or_404(
-                Interest.objects.filter(status="Accepted").filter(
+                accepted_requests.filter(status="Accepted").filter(
                     Q(sender=request.user, receiver_id=user_id)
                     | Q(receiver=request.user, sender_id=user_id)
                 )
@@ -380,7 +527,13 @@ def conversation_inbox(request, user_id=None):
 @login_required
 @require_POST
 def toggle_favourite(request, profile_id):
-    profile = get_object_or_404(Profile, pk=profile_id, is_visible=True)
+    if settings.PUBLIC_DEMO_MODE and not request.user.username.startswith("sample_"):
+        raise Http404("Only fictional sample accounts can manage favourites.")
+    profile = get_object_or_404(
+        _fictional_profiles(Profile.objects.all()),
+        pk=profile_id,
+        is_visible=True,
+    )
     if profile.user_id == request.user.id:
         messages.error(request, "You cannot shortlist your own profile.")
     else:
@@ -398,7 +551,9 @@ def toggle_favourite(request, profile_id):
 
 @login_required
 def favourites(request):
-    profiles = Profile.objects.filter(favourited_by__user=request.user, is_visible=True).select_related("user")
+    profiles = _fictional_profiles(
+        Profile.objects.filter(favourited_by__user=request.user, is_visible=True).select_related("user")
+    )
     own_profile = Profile.objects.filter(user=request.user).first()
     profiles = list(profiles)
     for candidate in profiles:

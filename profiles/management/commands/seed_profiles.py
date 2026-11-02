@@ -1,14 +1,12 @@
+import os
 from datetime import date
 
 from django.contrib.auth.models import User
 from django.contrib.auth.hashers import make_password
-from django.core.management.base import BaseCommand
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
 
 from profiles.models import Profile
-
-
-DEMO_PASSWORD = "***REMOVED***"
-DEMO_PASSWORD_HASH = make_password(DEMO_PASSWORD)
 
 
 SAMPLE_PROFILES = [
@@ -43,6 +41,18 @@ class Command(BaseCommand):
     help = "Create or update 24 fictional adult Telugu-speaking women from Andhra Pradesh and Telangana."
 
     def handle(self, *args, **options):
+        if not settings.DEBUG and not (
+            settings.PUBLIC_DEMO_MODE and settings.ALLOW_PUBLIC_DEMO_ACCOUNTS
+        ):
+            raise CommandError(
+                "Seeding demo accounts is disabled outside DEBUG mode unless fictional public demo mode is enabled."
+            )
+        demo_password = os.environ.get("DEMO_ACCOUNT_PASSWORD")
+        if not demo_password:
+            raise CommandError(
+                "Set DEMO_ACCOUNT_PASSWORD in the environment before seeding demo accounts."
+            )
+        demo_password_hash = make_password(demo_password)
         for index, row in enumerate(SAMPLE_PROFILES, start=1):
             name, city, education, profession, dob, interests, about, lifestyle = row
             username = f"sample_{index:02}"
@@ -57,8 +67,8 @@ class Command(BaseCommand):
             if not user.is_active:
                 user.is_active = True
                 user_changed = True
-            if user.password != DEMO_PASSWORD_HASH:
-                user.password = DEMO_PASSWORD_HASH
+            if not user.check_password(demo_password):
+                user.password = demo_password_hash
                 user_changed = True
             if user_changed:
                 user.save(update_fields=["email", "is_active", "password"])

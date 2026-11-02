@@ -23,8 +23,84 @@
   <div class="profile-card-body"><div class="card-title-row"><h3>{{ p.display_name }}</h3><span class="card-age">{{ p.age }} yrs</span></div><p class="profile-location"><i class="bi bi-geo-alt"></i> {{ p.city }}</p><p class="card-education"><i class="bi bi-mortarboard"></i> {{ p.education }}{% if p.profession %} · {{ p.profession }}{% endif %}</p>
     <div class="tag-row"><span class="interest-tag"><i class="bi bi-translate"></i> {{ p.languages }}</span>{% for interest in p.interest_list|slice:":2" %}<span class="interest-tag">{{ interest }}</span>{% empty %}<span class="interest-tag">Getting to know me</span>{% endfor %}</div>
     <p class="card-match-note">{{ p.match.factors|join:" · " }}{% if p.match.common_interests %} · Shared: {{ p.match.common_interests|join:", " }}{% endif %}</p>
-    <div class="card-actions"><a class="btn btn-outline-primary" href="{% url 'profile_detail' p.user.id %}">View Profile</a>{% if p.request_status %}<button class="btn btn-muted" disabled>{{ p.request_status }}</button>{% else %}<form method="post" action="{% url 'send_interest' p.user.id %}">{% csrf_token %}<button class="btn btn-primary" type="submit">Send Interest</button></form>{% endif %}</div>
+    <div class="card-actions"><a class="btn btn-outline-primary" href="{% url 'profile_detail' p.user.id %}">View Profile</a>{% if p.request_status %}<button class="btn btn-muted" type="button" disabled>{% if p.request_status == "Pending" %}Interest Sent{% elif p.request_status == "Interest Received" %}Interest Received{% else %}{{ p.request_status }}{% endif %}</button>{% else %}<form method="post" action="{% url 'send_interest' p.user.id %}" class="interest-request-form">{% csrf_token %}<button class="btn btn-primary" type="submit">Send Interest</button></form>{% endif %}</div>
     <form method="post" action="{% url 'toggle_favourite' p.id %}" class="favorite-form">{% csrf_token %}<button type="submit" class="favorite-button {% if p.is_favourite %}is-favourite{% endif %}"><i class="bi bi-bookmark-heart{% if p.is_favourite %}-fill{% endif %}"></i> {% if p.is_favourite %}Shortlisted{% else %}Add to shortlist{% endif %}</button></form>
   </div>
 </article>{% empty %}<div class="empty-state empty-wide"><i class="bi bi-search-heart"></i><h2>No introductions found</h2><p>Try broadening your filters. Your next great conversation may be just outside your search.</p><a class="btn btn-outline-primary" href="{% url 'search_profiles' %}">Clear all filters</a></div>{% endfor %}</div>
 {% endblock %}
+{% block scripts %}<script>
+  function showInterestFeedback(text, level) {
+    let stack = document.querySelector(".message-stack");
+    if (!stack) {
+      stack = document.createElement("div");
+      stack.className = "message-stack";
+      stack.setAttribute("aria-live", "polite");
+      document.querySelector(".page-shell").prepend(stack);
+    }
+    const alert = document.createElement("div");
+    alert.className = `alert alert-${level} fade show`;
+    alert.setAttribute("role", "status");
+    alert.textContent = text;
+    stack.replaceChildren(alert);
+  }
+
+  function updateInterestButton(button, status) {
+    const labels = {
+      Pending: "Interest Sent",
+      Accepted: "Accepted",
+      Declined: "Declined",
+      "Interest Received": "Interest Received"
+    };
+    button.textContent = labels[status] || "Interest Sent";
+    button.classList.remove("btn-primary");
+    button.classList.add("btn-muted");
+    button.disabled = true;
+  }
+
+  document.querySelectorAll(".interest-request-form").forEach((form) => {
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const button = form.querySelector('button[type="submit"]');
+      const originalLabel = button.textContent;
+      button.disabled = true;
+      button.textContent = "Sending...";
+      try {
+        const response = await fetch(form.action, {
+          method: "POST",
+          body: new FormData(form),
+          credentials: "same-origin",
+          headers: {
+            "Accept": "application/json",
+            "X-Requested-With": "XMLHttpRequest"
+          }
+        });
+        if (!response.headers.get("content-type")?.includes("application/json")) {
+          if (response.redirected && new URL(response.url).pathname.includes("/login/")) {
+            window.location.assign(response.url);
+            return;
+          }
+          if (!response.ok) {
+            throw new Error("We couldn't send your interest request right now. Please try again.");
+          }
+          window.location.assign(response.url);
+          return;
+        }
+        const result = await response.json();
+        if (result.direction === "received" && response.status === 409) {
+          updateInterestButton(button, "Interest Received");
+          showInterestFeedback(result.message, "info");
+          return;
+        }
+        if (!response.ok || !result.ok) {
+          throw new Error(result.message || "We couldn't send your interest request right now. Please try again.");
+        }
+        updateInterestButton(button, result.request_status);
+        showInterestFeedback(result.message, result.created ? "success" : "info");
+      } catch (error) {
+        button.disabled = false;
+        button.textContent = originalLabel;
+        showInterestFeedback(error.message || "We couldn't send your interest request right now. Please try again.", "danger");
+      }
+    });
+  });
+</script>{% endblock %}

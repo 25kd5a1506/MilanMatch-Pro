@@ -1,8 +1,10 @@
 from datetime import date
 
 from django import forms
+from django.conf import settings
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.contrib.auth.models import User
+from django.core.exceptions import ValidationError
 from django.utils.text import slugify
 
 from .models import Message, Profile
@@ -12,12 +14,20 @@ class EmailOrUsernameAuthenticationForm(AuthenticationForm):
     username = forms.CharField(label="Email or username", widget=forms.TextInput(attrs={"autofocus": True}))
 
     def clean(self):
-        username = self.cleaned_data.get("username", "")
+        username = self.data.get("username", "").strip()
         if "@" in username:
             user = User.objects.filter(email__iexact=username).first()
             if user:
                 self.cleaned_data["username"] = user.get_username()
-        return super().clean()
+        cleaned_data = super().clean()
+        authenticated_user = self.get_user()
+        if (
+            settings.PUBLIC_DEMO_MODE
+            and authenticated_user
+            and not authenticated_user.username.startswith("sample_")
+        ):
+            raise ValidationError("Only fictional sample accounts can access this demonstration.")
+        return cleaned_data
 
 
 class RegistrationForm(UserCreationForm):

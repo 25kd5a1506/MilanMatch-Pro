@@ -10,7 +10,7 @@ MilanMatch Pro is a responsive Django and SQLite matrimonial-portal demonstratio
 - Personal profiles with calculated adult age, profile completion, editable visibility, interests, lifestyle preferences, spoken languages, a selectable local portrait and optional personal photo upload (JPG, PNG or WebP; up to 5 MB).
 - Search filters for name, age range, city, education, profession, gender, spoken language and shared interests.
 - Profile detail pages, profile-view statistics, and shortlist/favourites.
-- Send, receive, accept and decline interest requests; duplicate requests in either direction and self-requests are prevented by application checks and a database-unique user-pair key. Dashboard totals and Sent/Received request lists count pending requests only; accepted connections appear separately once per pair, and declined requests are excluded from pending totals.
+- Send, receive, accept and decline interest requests; duplicate requests in either direction and self-requests are prevented by application checks and a database-unique user-pair key. The Sent Requests page shows outgoing requests with their current status, the Received page shows pending incoming requests, and the dashboard Sent Requests counter counts only pending outbound requests. Accepted connections appear separately once per pair.
 - Private, persistent one-to-one messaging for accepted connections only. Each accepted interest has at most one conversation; messages are chronological, unread messages are counted and marked read when the chat opens, and message notifications do not include private message content.
 - Notifications when an interest is received or accepted.
 - A dashboard with suggested profiles, request totals, profile completion and match recommendations.
@@ -32,19 +32,46 @@ py -m venv .venv
 py -m pip install -r requirements.txt
 py manage.py makemigrations
 py manage.py migrate
-py manage.py seed_profiles
 py manage.py runserver
 ```
 
-Open <http://127.0.0.1:8000/>. Every seeded sample profile has its own fictional adult Django user account and can receive, accept or decline interest requests.
+Open <http://127.0.0.1:8000/>. To create the fictional sample accounts for local request-workflow demonstrations, seed them using a password entered through a hidden PowerShell prompt:
 
-### Demo account credentials
+```powershell
+$securePassword = Read-Host "Choose a local-only demo-account password" -AsSecureString
+$passwordPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($securePassword)
+try {
+    $env:DEMO_ACCOUNT_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($passwordPointer)
+    py manage.py seed_profiles
+}
+finally {
+    Remove-Item Env:DEMO_ACCOUNT_PASSWORD -ErrorAction SilentlyContinue
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($passwordPointer)
+}
+```
 
-Run `py manage.py seed_profiles` before logging in. Every username below logs in to its own profile account; all accounts use the same local-demo password:
+All seeded users use the password entered for that local command. Do not reuse a real account password. Public demo seeding is permitted only with the explicit fictional-demo configuration in `render.yaml`.
+
+## Render deployment
+
+The repository includes a Render Blueprint in `render.yaml`. In Render, create a new Blueprint from this repository and review the service/database plan and current pricing before applying it. The Blueprint configures PostgreSQL, generated `SECRET_KEY` and demo-account password values, `DEBUG=False`, exact host/CSRF settings, WhiteNoise static serving, migrations and fictional sample seeding before Gunicorn starts, and Gunicorn bound to Render's assigned port. Public registration is disabled in this demo mode; authentication is limited to fictional `sample_` accounts, and discovery, requests, profiles and favorites are limited to those fictional members. Sample profiles are read-only. The generated shared demo password is stored only in Render's private environment settings and is not included in this repository or README.
+
+Uploaded profile photos are stored in the local `media/` directory, which is intentionally excluded from Git. Render web filesystems are ephemeral by default, so uploads may be lost on redeploy. Configure a persistent disk or an appropriate private object-storage service before relying on uploaded photos. Do not copy the development SQLite database or real user photos into the deployment.
+
+Keep `SECRET_KEY`, `DATABASE_URL`, and `DEMO_ACCOUNT_PASSWORD` in environment variables only. Render generates both secrets; do not copy the demo password into public documentation or source control. The `seed_profiles` command writes only the project's fixed fictional sample profiles.
+
+The included Blueprint uses Render's free plans for a classroom demonstration. Free web services can spin down when idle, and free Render Postgres databases expire 30 days after creation. Review Render's current plan limits before applying the Blueprint; upgrade the database if the site must retain its data beyond that period.
+
+## Public repository hygiene
+
+- `.gitignore` excludes local databases, uploaded media, environment files, caches, virtual environments, and generated static output. Fictional portraits and required static assets under `static/` remain tracked.
+- Keep `SECRET_KEY`, database URLs, and any storage credentials in Render environment variables; never commit `.env` files.
+- The original history contained a literal Django `SECRET_KEY`, the local database, Python cache files, personal uploads, and a shared demo password. The isolated cleanup clone's reachable branch history was rewritten and scanned; the GitHub remote still points at the old history until a separately approved force-push. Treat the old key as compromised: rotate it and invalidate sessions if it was ever used in a deployed service. GitHub may retain cached objects, forks, and clones even after a force-push.
+- The shared demo password has been removed from the current source, tests, and documentation. Locally, the seed command requires a password entered through a hidden PowerShell prompt. On Render, the Blueprint generates it as a private environment variable. Do not publish it.
+
+### Fictional sample accounts
 
 ```text
-Password: ***REMOVED***
-
 Anjali Sharma       sample_01
 Priya Reddy         sample_02
 Meghana             sample_03
@@ -71,9 +98,9 @@ Pooja Rani          sample_23
 Aishwarya           sample_24
 ```
 
-These are public demonstration credentials for local classroom testing only. Do not use this password for real accounts or deploy the sample accounts to a public production service. To open Django admin, first run `py manage.py createsuperuser`, then visit <http://127.0.0.1:8000/admin/>.
+These fictional usernames are for local classroom demonstrations; the repository does not publish their password. To open Django admin, first run `py manage.py createsuperuser`, then visit <http://127.0.0.1:8000/admin/>.
 
-Run `py manage.py seed_profiles` again at any time; it updates the same twenty-four sample users and profiles instead of duplicating them, and restores the documented demo password for those accounts.
+After securely setting `DEMO_ACCOUNT_PASSWORD`, rerunning `py manage.py seed_profiles` updates these same twenty-four sample users and profiles instead of duplicating them. Each seed run applies the locally entered password to the sample accounts.
 
 ## Important workflows
 
@@ -82,7 +109,7 @@ Run `py manage.py seed_profiles` again at any time; it updates the same twenty-f
 3. Add a profile to the shortlist or send an interest request.
 4. Log in as the recipient, open **Requests**, then accept or decline the pending request.
 5. Accepting a request automatically creates the private conversation, notifies both members that they are connected, and opens the chat for the accepting member with a one-time romantic connection celebration and **Message Now** action. The sender sees the same connection notification and the new thread in **Messages**. The Messages navigation icon opens one integrated inbox with searchable conversations and the selected chat; incoming messages are marked read when that chat opens.
-6. View pending sent/received requests, accepted connections and notifications. When a request is accepted or declined, it is removed from pending lists and dashboard totals on the next page load; accepted members appear only in Accepted Connections.
+6. View sent requests and their statuses, pending received requests, accepted connections and notifications. When a request is accepted or declined, it no longer contributes to the pending Sent Requests dashboard counter; its current status remains visible in Sent Requests.
 7. Edit profile visibility and completion fields from **My profile**.
 
 Chats require an accepted interest connection. The server checks the accepted connection and current user on every chat request; conversations are unique per accepted interest, messages are limited to the two connection participants, and Django template escaping protects displayed message text. The inbox includes a conversation search, last-message preview/time, unread counts, and responsive split-pane chat. No phone number or email address is added to messages automatically.

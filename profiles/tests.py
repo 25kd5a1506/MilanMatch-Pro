@@ -1,23 +1,29 @@
 from io import BytesIO
 import tempfile
 from datetime import date, timedelta
+from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.core.management import call_command
-from django.db import IntegrityError, transaction
+from django.core.management import call_command, CommandError
+from django.db import IntegrityError, OperationalError, transaction
 from django.test import Client, TestCase, override_settings
 from PIL import Image
 
 from .forms import ProfileForm, RegistrationForm
 from .matching import compatibility
-from .management.commands.seed_profiles import DEMO_PASSWORD
 from .models import Conversation, Favourite, Interest, Message, Notification, Profile, ProfileView
 
 
 class PortalWorkflowTests(TestCase):
     def setUp(self):
+        self.demo_password = "test-only-demo-password"
+        self.enterContext(
+            patch.dict("os.environ", {"DEMO_ACCOUNT_PASSWORD": self.demo_password})
+        )
+        self.enterContext(override_settings(DEBUG=True))
+        self.enterContext(override_settings(ALLOW_PUBLIC_DEMO_ACCOUNTS=True))
         self.alex = User.objects.create_user(username="alex", password="StrongPass123!")
         self.blair = User.objects.create_user(username="blair", password="StrongPass123!")
         self.alex_profile = self.make_profile(self.alex, "Alex", "Pune")
@@ -38,6 +44,69 @@ class PortalWorkflowTests(TestCase):
         defaults.update(overrides)
         return Profile.objects.create(user=user, **defaults)
 
+    @override_settings(DEBUG=False, ALLOW_PUBLIC_DEMO_ACCOUNTS=False)
+    def test_seed_command_refuses_shared_password_accounts_in_production(self):
+        with self.assertRaisesMessage(CommandError, "disabled outside DEBUG mode"):
+            call_command("seed_profiles")
+        self.assertFalse(User.objects.filter(username__startswith="sample_").exists())
+
+    def test_seed_command_requires_a_private_password(self):
+        with (
+            patch.dict("os.environ", {"DEMO_ACCOUNT_PASSWORD": ""}),
+            override_settings(
+                DEBUG=False,
+                PUBLIC_DEMO_MODE=True,
+                ALLOW_PUBLIC_DEMO_ACCOUNTS=True,
+            ),
+        ):
+            with self.assertRaisesMessage(CommandError, "Set DEMO_ACCOUNT_PASSWORD"):
+                call_command("seed_profiles")
+        self.assertFalse(User.objects.filter(username__startswith="sample_").exists())
+
+    @override_settings(PUBLIC_DEMO_MODE=True)
+    def test_public_demo_mode_blocks_registration_and_nonfictional_login(self):
+        registration = self.client.get("/register/")
+        self.assertRedirects(registration, "/login/")
+        self.assertFalse(User.objects.filter(username="new-member").exists())
+
+        real_user = User.objects.create_user(
+            username="real-user",
+            password="RealOnlyTest!123",
+        )
+        response = self.client.post("/login/", {
+            "username": real_user.username,
+            "password": "RealOnlyTest!123",
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+    @override_settings(PUBLIC_DEMO_MODE=True)
+    def test_public_demo_discovery_and_requests_are_limited_to_sample_accounts(self):
+        call_command("seed_profiles", verbosity=0)
+        anjali = User.objects.get(username="sample_01")
+        venky = User.objects.get(username="sample_02")
+        self.client.force_login(self.alex)
+
+        home_profiles = list(self.client.get("/").context["featured"])
+        self.assertEqual(
+            {profile.user.username for profile in home_profiles},
+            {f"sample_{index:02}" for index in range(1, 7)},
+        )
+        self.assertEqual(
+            {
+                profile.user.username
+                for profile in self.client.get("/search/", {"age_range": "any"}).context["profiles"]
+            },
+            {f"sample_{index:02}" for index in range(1, 25)},
+        )
+        self.assertEqual(self.client.get(f"/profile/{self.blair.pk}/").status_code, 404)
+        self.assertEqual(self.client.post(f"/interest/send/{self.blair.pk}/").status_code, 302)
+
+        sender = Client()
+        sender.force_login(venky)
+        self.assertEqual(sender.post(f"/interest/send/{anjali.pk}/").status_code, 302)
+        self.assertEqual(Interest.objects.count(), 1)
+        self.assertEqual(sender.get("/requests/sent/").context["items"].count(), 1)
     def test_registration_rejects_duplicate_email_case_insensitively(self):
         self.alex.email = "alex@example.test"
         self.alex.save(update_fields=["email"])
@@ -297,15 +366,111 @@ class PortalWorkflowTests(TestCase):
         self.assertEqual(Interest.objects.count(), 1)
         self.assertEqual(Notification.objects.filter(user=self.blair).count(), 1)
 
+    def test_ajax_send_interest_reports_success_updates_match_card_and_is_idempotent(self):
+        self.client.force_login(self.alex)
+        url = f"/interest/send/{self.blair.pk}/"
+        headers = {
+            "HTTP_ACCEPT": "application/json",
+            "HTTP_X_REQUESTED_WITH": "XMLHttpRequest",
+        }
+
+        first_response = self.client.post(url, **headers)
+
+        self.assertEqual(first_response.status_code, 200)
+        self.assertEqual(first_response.json(), {
+            "ok": True,
+            "created": True,
+            "direction": "sent",
+            "request_status": "Pending",
+            "message": "Interest sent successfully!",
+        })
+        self.assertEqual(Interest.objects.filter(sender=self.alex, receiver=self.blair).count(), 1)
+        self.assertEqual(Notification.objects.filter(user=self.blair).count(), 1)
+
+        duplicate_response = self.client.post(url, **headers)
+
+        self.assertEqual(duplicate_response.status_code, 200)
+        self.assertFalse(duplicate_response.json()["created"])
+        self.assertEqual(duplicate_response.json()["request_status"], "Pending")
+        self.assertEqual(Interest.objects.count(), 1)
+        self.assertEqual(Notification.objects.filter(user=self.blair).count(), 1)
+
+        matches = self.client.get("/search/", {"age_range": "any"})
+        self.assertContains(matches, "Interest Sent")
+        self.assertNotContains(matches, "Interest sent successfully!")
+        self.assertNotContains(matches, f'action="{url}"')
+        sent_requests = self.client.get("/requests/sent/")
+        self.assertEqual(
+            [item.pk for item in sent_requests.context["items"]],
+            [Interest.objects.get(sender=self.alex, receiver=self.blair).pk],
+        )
+        dashboard = self.client.get("/dashboard/")
+        self.assertEqual(dashboard.context["outgoing_count"], 1)
+        recommendation = next(
+            item for item in dashboard.context["recommendations"] if item.user_id == self.blair.pk
+        )
+        self.assertEqual(recommendation.request_status, "Pending")
+        self.assertContains(dashboard, "Interest Sent")
+
+    def test_ajax_send_interest_returns_clear_errors_for_invalid_and_failed_saves(self):
+        headers = {"HTTP_ACCEPT": "application/json"}
+        incomplete_member = User.objects.create_user(username="incomplete")
+        self.client.force_login(incomplete_member)
+        missing_profile = self.client.post("/interest/send/99999/", **headers)
+        self.assertEqual(missing_profile.status_code, 400)
+        self.assertEqual(
+            missing_profile.json()["message"],
+            "Complete your profile before sending an interest request.",
+        )
+
+        self.client.force_login(self.alex)
+        missing_member = self.client.post("/interest/send/99999/", **headers)
+        self.assertEqual(missing_member.status_code, 404)
+        self.assertEqual(missing_member.json()["message"], "That profile is not available.")
+
+        with patch(
+            "profiles.views.Interest.objects.get_or_create",
+            side_effect=IntegrityError("database write failed"),
+        ):
+            with self.assertLogs("profiles.views", level="ERROR"):
+                failed_save = self.client.post(f"/interest/send/{self.blair.pk}/", **headers)
+        self.assertEqual(failed_save.status_code, 500)
+        self.assertEqual(
+            failed_save.json()["message"],
+            "We couldn't send your interest request right now. Please try again.",
+        )
+        with patch(
+            "profiles.views.Interest.objects.get_or_create",
+            side_effect=OperationalError("database unavailable"),
+        ):
+            with self.assertLogs("profiles.views", level="ERROR"):
+                unavailable_database = self.client.post(
+                    f"/interest/send/{self.blair.pk}/",
+                    **headers,
+                )
+        self.assertEqual(unavailable_database.status_code, 503)
+        self.assertEqual(
+            unavailable_database.json()["message"],
+            "We couldn't send your interest request right now. Please try again.",
+        )
+        self.assertEqual(Interest.objects.count(), 0)
+
     def test_reverse_direction_request_is_prevented_by_application_and_database(self):
         self.client.force_login(self.alex)
         self.client.post(f"/interest/send/{self.blair.id}/")
         self.client.force_login(self.blair)
-
         response = self.client.post(f"/interest/send/{self.alex.id}/")
 
         self.assertEqual(response.status_code, 302)
         self.assertEqual(Interest.objects.count(), 1)
+        json_response = self.client.post(
+            f"/interest/send/{self.alex.id}/",
+            HTTP_ACCEPT="application/json",
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+        self.assertEqual(json_response.status_code, 409)
+        self.assertEqual(json_response.json()["direction"], "received")
+        self.assertIn("already sent you", json_response.json()["message"])
         with self.assertRaises(IntegrityError), transaction.atomic():
             Interest.objects.create(sender=self.blair, receiver=self.alex)
 
@@ -374,14 +539,17 @@ class PortalWorkflowTests(TestCase):
         self.assertEqual(dashboard.context["incoming_count"], 1)
         self.assertEqual(list(dashboard.context["outgoing"]), [pending])
         self.assertEqual(list(dashboard.context["incoming"]), [incoming_pending])
-        self.assertEqual(list(sent.context["items"]), [pending])
+        self.assertEqual(
+            {item.pk for item in sent.context["items"]},
+            {pending.pk, accepted.pk, declined.pk},
+        )
         self.assertEqual(list(received.context["items"]), [incoming_pending])
         self.assertEqual(
             {item.pk for item in accepted_connections.context["items"]},
             {accepted.pk, incoming_accepted.pk},
         )
-        self.assertNotIn(accepted, sent.context["items"])
-        self.assertNotIn(declined, sent.context["items"])
+        self.assertIn(accepted, sent.context["items"])
+        self.assertIn(declined, sent.context["items"])
         self.assertNotIn(incoming_accepted, received.context["items"])
         self.assertNotIn(incoming_declined, received.context["items"])
 
@@ -399,13 +567,18 @@ class PortalWorkflowTests(TestCase):
         self.assertEqual(accepted_dashboard.context["outgoing_count"], 0)
         self.assertEqual(accepted_dashboard.context["accepted_count"], 1)
         self.assertEqual(list(accepted_dashboard.context["outgoing"]), [])
-        self.assertEqual(list(self.client.get("/requests/sent/").context["items"]), [])
+        sent_after_acceptance = self.client.get("/requests/sent/")
+        self.assertEqual([item.pk for item in sent_after_acceptance.context["items"]], [request.pk])
+        self.assertContains(sent_after_acceptance, "Accepted")
+        self.assertContains(self.client.get("/search/", {"age_range": "any"}), "Accepted")
         self.assertEqual(
             [item.pk for item in self.client.get("/requests/accepted/").context["items"]],
             [request.pk],
         )
 
-        other = Interest.objects.create(sender=self.alex, receiver=User.objects.create_user(username="gail"))
+        gail = User.objects.create_user(username="gail")
+        self.make_profile(gail, "Gail", "Chennai")
+        other = Interest.objects.create(sender=self.alex, receiver=gail)
         self.assertEqual(self.client.get("/dashboard/").context["outgoing_count"], 1)
         self.client.force_login(other.receiver)
         self.client.post(f"/interest/{other.pk}/decline/")
@@ -413,7 +586,13 @@ class PortalWorkflowTests(TestCase):
         declined_dashboard = self.client.get("/dashboard/")
         self.assertEqual(declined_dashboard.context["outgoing_count"], 0)
         self.assertEqual(declined_dashboard.context["accepted_count"], 1)
-        self.assertEqual(list(self.client.get("/requests/sent/").context["items"]), [])
+        sent_after_decline = self.client.get("/requests/sent/")
+        self.assertEqual(
+            {item.pk for item in sent_after_decline.context["items"]},
+            {request.pk, other.pk},
+        )
+        self.assertContains(sent_after_decline, "Declined")
+        self.assertContains(self.client.get("/search/", {"age_range": "any"}), "Declined")
 
     def test_accepted_connection_chat_workflow_between_venky_and_anjali(self):
         call_command("seed_profiles", verbosity=0)
@@ -421,7 +600,7 @@ class PortalWorkflowTests(TestCase):
         recipient = Client()
         anjali = User.objects.get(username="sample_01")
         sender.force_login(self.alex)
-        self.assertTrue(recipient.login(username=anjali.username, password=DEMO_PASSWORD))
+        self.assertTrue(recipient.login(username=anjali.username, password=self.demo_password))
 
         self.assertEqual(sender.post(f"/interest/send/{anjali.pk}/").status_code, 302)
         request = Interest.objects.get(sender=self.alex, receiver=anjali)
@@ -531,8 +710,8 @@ class PortalWorkflowTests(TestCase):
         recipient = Client()
         venky_demo = User.objects.get(username="sample_02")
         anjali = User.objects.get(username="sample_01")
-        self.assertTrue(sender.login(username=venky_demo.username, password=DEMO_PASSWORD))
-        self.assertTrue(recipient.login(username=anjali.username, password=DEMO_PASSWORD))
+        self.assertTrue(sender.login(username=venky_demo.username, password=self.demo_password))
+        self.assertTrue(recipient.login(username=anjali.username, password=self.demo_password))
 
         self.assertEqual(sender.post(f"/interest/send/{anjali.pk}/").status_code, 302)
         interest = Interest.objects.get(sender=venky_demo, receiver=anjali)
@@ -645,15 +824,15 @@ class PortalWorkflowTests(TestCase):
         call_command("seed_profiles", verbosity=0)
         sender = Client()
         receiver = Client()
-        demo_password = DEMO_PASSWORD
+        demo_password = self.demo_password
         sample_sender = User.objects.get(username="sample_02")
         sample_receiver = User.objects.get(username="sample_01")
 
         self.assertTrue(sample_sender.check_password(demo_password))
         self.assertTrue(sample_receiver.check_password(demo_password))
         self.assertNotEqual(sample_sender.pk, sample_receiver.pk)
-        self.assertTrue(sender.login(username=sample_sender.username, password=demo_password))
-        self.assertTrue(receiver.login(username=sample_receiver.username, password=demo_password))
+        self.assertTrue(sender.login(username=sample_sender.username, password=self.demo_password))
+        self.assertTrue(receiver.login(username=sample_receiver.username, password=self.demo_password))
 
         send_url = f"/interest/send/{sample_receiver.pk}/"
         response = sender.post(send_url)
@@ -677,7 +856,8 @@ class PortalWorkflowTests(TestCase):
         self.assertEqual(list(sender_dashboard.context["outgoing"]), [])
         sent = sender.get("/requests/sent/")
         self.assertEqual(sent.status_code, 200)
-        self.assertEqual(list(sent.context["items"]), [])
+        self.assertEqual([item.pk for item in sent.context["items"]], [interest.pk])
+        self.assertContains(sent, "Accepted")
         interest.refresh_from_db()
         self.assertEqual(interest.status, "Accepted")
         accepted = sender.get("/requests/accepted/")
@@ -693,11 +873,11 @@ class PortalWorkflowTests(TestCase):
         call_command("seed_profiles", verbosity=0)
         sender = Client()
         receiver = Client()
-        demo_password = DEMO_PASSWORD
+        demo_password = self.demo_password
         sample_sender = User.objects.get(username="sample_03")
         sample_receiver = User.objects.get(username="sample_04")
-        self.assertTrue(sender.login(username=sample_sender.username, password=demo_password))
-        self.assertTrue(receiver.login(username=sample_receiver.username, password=demo_password))
+        self.assertTrue(sender.login(username=sample_sender.username, password=self.demo_password))
+        self.assertTrue(receiver.login(username=sample_receiver.username, password=self.demo_password))
 
         sender.post(f"/interest/send/{sample_receiver.pk}/")
         interest = Interest.objects.get(sender=sample_sender, receiver=sample_receiver)
@@ -708,7 +888,8 @@ class PortalWorkflowTests(TestCase):
             302,
         )
         sent = sender.get("/requests/sent/")
-        self.assertEqual(list(sent.context["items"]), [])
+        self.assertEqual([item.pk for item in sent.context["items"]], [interest.pk])
+        self.assertContains(sent, "Declined")
         self.assertEqual(sender.get("/dashboard/").context["outgoing_count"], 0)
         interest.refresh_from_db()
         self.assertEqual(interest.status, "Declined")
