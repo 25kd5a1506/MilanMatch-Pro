@@ -226,6 +226,7 @@ class PortalWorkflowTests(TestCase):
         response = self.client.post("/register/", {
             "display_name": "New Member",
             "email": "new-member@example.test",
+            "username": "new_member",
             "password1": "UniquePassword!804",
             "password2": "UniquePassword!804",
             "gender": "Woman",
@@ -246,10 +247,11 @@ class PortalWorkflowTests(TestCase):
         self.assertIn("_auth_user_id", self.client.session)
         self.assertEqual(self.client.get("/profile/edit/").status_code, 200)
 
-    def test_registration_generates_unique_username_and_rejects_underage_profiles(self):
+    def test_registration_uses_submitted_username_and_rejects_underage_profiles(self):
         registration = {
             "display_name": "New Member",
-            "email": "alex@example.test",
+            "email": "new-member@example.test",
+            "username": "new_member",
             "password1": "UniquePassword!804",
             "password2": "UniquePassword!804",
             "gender": "Woman",
@@ -257,7 +259,7 @@ class PortalWorkflowTests(TestCase):
         }
         form = RegistrationForm(data=registration)
         self.assertTrue(form.is_valid(), form.errors)
-        self.assertNotEqual(form.cleaned_data["username"], self.alex.username)
+        self.assertEqual(form.cleaned_data["username"], "new_member")
 
         registration["date_of_birth"] = (
             date.today() - timedelta(days=17 * 365)
@@ -265,6 +267,15 @@ class PortalWorkflowTests(TestCase):
         underage_form = RegistrationForm(data=registration)
         self.assertFalse(underage_form.is_valid())
         self.assertIn("date_of_birth", underage_form.errors)
+
+    def test_registration_page_renders_username_field_and_login_link(self):
+        response = self.client.get("/register/")
+        self.assertContains(response, 'name="username"')
+        self.assertContains(response, 'href="/login/"')
+
+    def test_login_page_has_register_link(self):
+        response = self.client.get("/login/")
+        self.assertContains(response, 'href="/register/"')
 
     def test_profile_form_rejects_underage_member(self):
         form = ProfileForm(data={

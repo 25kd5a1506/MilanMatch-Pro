@@ -5,7 +5,6 @@ from django.conf import settings
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
-from django.utils.text import slugify
 
 from .models import Message, Profile
 
@@ -32,7 +31,11 @@ class EmailOrUsernameAuthenticationForm(AuthenticationForm):
 
 class RegistrationForm(UserCreationForm):
     email = forms.EmailField(required=True)
-    username = forms.CharField(required=False, widget=forms.HiddenInput)
+    username = forms.CharField(
+        label="Username",
+        max_length=150,
+        widget=forms.TextInput(attrs={"autocomplete": "username"}),
+    )
     display_name = forms.CharField(label="Full Name", max_length=80)
     gender = forms.ChoiceField(choices=Profile.GENDER_CHOICES)
     date_of_birth = forms.DateField(
@@ -51,19 +54,7 @@ class RegistrationForm(UserCreationForm):
         return username
 
     def clean(self):
-        cleaned_data = super().clean()
-        if cleaned_data.get("username"):
-            return cleaned_data
-        email = cleaned_data.get("email", "")
-        display_name = cleaned_data.get("display_name", "")
-        base_username = slugify(email.partition("@")[0] or display_name)[:140] or "member"
-        username = base_username
-        suffix = 1
-        while User.objects.filter(username__iexact=username).exists():
-            username = f"{base_username[:140 - len(str(suffix))]}{suffix}"
-            suffix += 1
-        cleaned_data["username"] = username
-        return cleaned_data
+        return super().clean()
 
     def clean_email(self):
         email = self.cleaned_data["email"].strip()
