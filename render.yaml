@@ -4,7 +4,7 @@ services:
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt && python manage.py collectstatic --no-input
-    startCommand: python manage.py migrate --noinput && python manage.py seed_profiles && gunicorn matrimonial_portal.wsgi:application --bind 0.0.0.0:$PORT
+    startCommand: python manage.py migrate --noinput && gunicorn matrimonial_portal.wsgi:application --bind 0.0.0.0:$PORT
     healthCheckPath: /
     envVars:
       - key: SECRET_KEY
@@ -15,8 +15,6 @@ services:
         value: "true"
       - key: PUBLIC_DEMO_MODE
         value: "true"
-      - key: DEMO_ACCOUNT_PASSWORD
-        generateValue: true
       - key: ALLOWED_HOSTS
         value: milanmatch-pro.onrender.com
       - key: CSRF_TRUSTED_ORIGINS

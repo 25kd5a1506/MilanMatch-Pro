@@ -1,6 +1,11 @@
+from django.conf import settings
 from django.db.models import Q
 
 from .models import Message
+
+
+def registration_availability(request):
+    return {"registration_enabled": not settings.PUBLIC_DEMO_MODE}
 
 
 def unread_message_count(request):

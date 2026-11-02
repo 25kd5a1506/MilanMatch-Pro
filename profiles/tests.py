@@ -1,5 +1,6 @@
-from io import BytesIO
+from io import BytesIO, StringIO
 import tempfile
+import csv
 from datetime import date, timedelta
 from unittest.mock import patch
 
@@ -63,6 +64,79 @@ class PortalWorkflowTests(TestCase):
                 call_command("seed_profiles")
         self.assertFalse(User.objects.filter(username__startswith="sample_").exists())
 
+    @override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"])
+    def test_production_seed_generates_private_unique_passwords_without_logging_them(self):
+        with tempfile.TemporaryDirectory() as directory:
+            credentials_path = f"{directory}/demo-credentials.csv"
+            output = StringIO()
+            existing_demo_user = User.objects.create_user(username="sample_01", password="old")
+            self.make_profile(existing_demo_user, "Existing Sample", "Hyderabad")
+            existing_request = Interest.objects.create(
+                sender=self.alex,
+                receiver=existing_demo_user,
+                status="Accepted",
+            )
+            with override_settings(
+                DEBUG=False,
+                PUBLIC_DEMO_MODE=True,
+                ALLOW_PUBLIC_DEMO_ACCOUNTS=True,
+            ):
+                call_command(
+                    "seed_profiles",
+                    "--generate-passwords",
+                    "--credentials-file",
+                    credentials_path,
+                    stdout=output,
+                )
+
+            with open(credentials_path, newline="", encoding="utf-8") as file:
+                credentials = list(csv.DictReader(file))
+            self.assertEqual(len(credentials), 24)
+            self.assertEqual(
+                {row["username"] for row in credentials},
+                {f"sample_{index:02}" for index in range(1, 25)},
+            )
+            passwords = [row["password"] for row in credentials]
+            self.assertEqual(len(set(passwords)), 24)
+            self.assertEqual(User.objects.filter(username__startswith="sample_").count(), 24)
+            self.assertEqual(User.objects.get(username="sample_01").pk, existing_demo_user.pk)
+            self.assertTrue(Interest.objects.filter(pk=existing_request.pk).exists())
+            for row in credentials:
+                self.assertTrue(
+                    User.objects.get(username=row["username"]).check_password(row["password"])
+                )
+                self.assertTrue(
+                    Profile.objects.filter(user__username=row["username"]).exists()
+                )
+
+            self.assertTrue(output.getvalue().strip())
+            for password in passwords:
+                self.assertNotIn(password, output.getvalue())
+            sample_client = Client()
+            self.assertTrue(sample_client.login(username="sample_01", password=passwords[0]))
+            self.assertEqual(sample_client.get("/dashboard/").status_code, 200)
+
+    def test_production_seed_requires_new_credentials_file_before_rotating_passwords(self):
+        with tempfile.TemporaryDirectory() as directory:
+            credentials_path = f"{directory}/demo-credentials.csv"
+            with open(credentials_path, "w", encoding="utf-8") as file:
+                file.write("operator-owned file")
+            with (
+                override_settings(
+                    DEBUG=False,
+                    PUBLIC_DEMO_MODE=True,
+                    ALLOW_PUBLIC_DEMO_ACCOUNTS=True,
+                ),
+                self.assertRaisesMessage(CommandError, "credentials file already exists"),
+            ):
+                call_command(
+                    "seed_profiles",
+                    "--generate-passwords",
+                    "--credentials-file",
+                    credentials_path,
+                )
+            self.assertFalse(User.objects.filter(username__startswith="sample_").exists())
+
     @override_settings(PUBLIC_DEMO_MODE=True)
     def test_public_demo_mode_blocks_registration_and_nonfictional_login(self):
         registration = self.client.get("/register/")
@@ -79,6 +153,19 @@ class PortalWorkflowTests(TestCase):
         })
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("_auth_user_id", self.client.session)
+
+    @override_settings(PUBLIC_DEMO_MODE=True)
+    def test_public_demo_hides_registration_links_without_changing_auth_pages(self):
+        home = self.client.get("/")
+        login = self.client.get("/login/")
+        self.assertContains(home, "Start Your Journey")
+        self.assertNotContains(home, 'href="/register/"')
+        self.assertContains(home, 'href="/login/"')
+        self.assertNotContains(home, "Register")
+        self.assertContains(login, "Log in to MilanMatch")
+        self.assertContains(login, "private credentials")
+        self.assertNotContains(login, "Create an account")
+        self.assertNotContains(login, 'href="/register/"')
 
     @override_settings(PUBLIC_DEMO_MODE=True)
     def test_public_demo_discovery_and_requests_are_limited_to_sample_accounts(self):

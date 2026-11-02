@@ -54,11 +54,36 @@ All seeded users use the password entered for that local command. Do not reuse a
 
 ## Render deployment
 
-The repository includes a Render Blueprint in `render.yaml`. In Render, create a new Blueprint from this repository and review the service/database plan and current pricing before applying it. The Blueprint configures PostgreSQL, generated `SECRET_KEY` and demo-account password values, `DEBUG=False`, exact host/CSRF settings, WhiteNoise static serving, migrations and fictional sample seeding before Gunicorn starts, and Gunicorn bound to Render's assigned port. Public registration is disabled in this demo mode; authentication is limited to fictional `sample_` accounts, and discovery, requests, profiles and favorites are limited to those fictional members. Sample profiles are read-only. The generated shared demo password is stored only in Render's private environment settings and is not included in this repository or README.
+The repository includes a Render Blueprint in `render.yaml`. It configures PostgreSQL, a generated `SECRET_KEY`, `DEBUG=False`, exact host/CSRF settings, WhiteNoise static serving, migrations, and Gunicorn bound to Render's assigned port. The web service does not seed or reset demo accounts at startup. Initialize or rotate the fictional demo accounts once using the private Render Shell procedure below. Public registration is disabled; authentication and discovery are limited to fictional `sample_` accounts, and sample profiles are read-only.
 
 Uploaded profile photos are stored in the local `media/` directory, which is intentionally excluded from Git. Render web filesystems are ephemeral by default, so uploads may be lost on redeploy. Configure a persistent disk or an appropriate private object-storage service before relying on uploaded photos. Do not copy the development SQLite database or real user photos into the deployment.
 
-Keep `SECRET_KEY`, `DATABASE_URL`, and `DEMO_ACCOUNT_PASSWORD` in environment variables only. Render generates both secrets; do not copy the demo password into public documentation or source control. The `seed_profiles` command writes only the project's fixed fictional sample profiles.
+Keep `SECRET_KEY` and `DATABASE_URL` in environment variables only. Never copy demo credentials into public documentation, source control, deployment commands, or application logs. Local development can still use `DEMO_ACCOUNT_PASSWORD` when running the seed command.
+
+### One-time Render demo account setup
+
+After the web service is deployed, open its private interactive Shell in the Render dashboard and run:
+
+```sh
+python manage.py seed_profiles --generate-passwords --credentials-file /tmp/milanmatch-demo-credentials.csv
+```
+
+This command creates or updates the 24 fixed fictional profiles and assigns each `sample_01` through `sample_24` a unique, cryptographically generated password. It preserves interest requests, conversations, messages, and other database records. It does not print passwords to the application or deployment logs. It refuses to overwrite an existing credentials file. Run it once; running it again with a different file intentionally rotates the demo passwords.
+
+Only in that private interactive Shell, retrieve the file so you can save it in a private password manager or local secure storage, then remove the temporary copy:
+
+```sh
+cat /tmp/milanmatch-demo-credentials.csv
+rm -f /tmp/milanmatch-demo-credentials.csv
+```
+
+Do not run `cat` in deployment commands or paste the output into tickets, source control, public pages, or shared logs. The credentials file is created outside the project with owner-only permissions. Verify account initialization without revealing passwords:
+
+```sh
+python manage.py shell -c "from django.contrib.auth.models import User; print(User.objects.filter(username__startswith='sample_').count())"
+```
+
+The expected count is `24`. To test the workflow, use two different usernames from the private credentials file, send an interest from one, then log in as the other to accept or decline it.
 
 The included Blueprint uses Render's free plans for a classroom demonstration. Free web services can spin down when idle, and free Render Postgres databases expire 30 days after creation. Review Render's current plan limits before applying the Blueprint; upgrade the database if the site must retain its data beyond that period.
 
@@ -66,8 +91,8 @@ The included Blueprint uses Render's free plans for a classroom demonstration. F
 
 - `.gitignore` excludes local databases, uploaded media, environment files, caches, virtual environments, and generated static output. Fictional portraits and required static assets under `static/` remain tracked.
 - Keep `SECRET_KEY`, database URLs, and any storage credentials in Render environment variables; never commit `.env` files.
-- The original history contained a literal Django `SECRET_KEY`, the local database, Python cache files, personal uploads, and a shared demo password. The isolated cleanup clone's reachable branch history was rewritten and scanned; the GitHub remote still points at the old history until a separately approved force-push. Treat the old key as compromised: rotate it and invalidate sessions if it was ever used in a deployed service. GitHub may retain cached objects, forks, and clones even after a force-push.
-- The shared demo password has been removed from the current source, tests, and documentation. Locally, the seed command requires a password entered through a hidden PowerShell prompt. On Render, the Blueprint generates it as a private environment variable. Do not publish it.
+- The original history contained a literal Django `SECRET_KEY`, the local database, Python cache files, personal uploads, and a shared demo password. Reachable history was rewritten and pushed to the private GitHub repository. Treat the old key as compromised: rotate it and invalidate sessions if it was ever used in a deployed service. GitHub may retain cached objects, forks, and clones even after a force-push.
+- The shared demo password has been removed from the current source, tests, and documentation. Locally, the seed command requires a password entered through a hidden PowerShell prompt. On Render, generate unique passwords with the private one-time Shell command above. Do not publish them.
 
 ### Fictional sample accounts
 
@@ -100,7 +125,7 @@ Aishwarya           sample_24
 
 These fictional usernames are for local classroom demonstrations; the repository does not publish their password. To open Django admin, first run `py manage.py createsuperuser`, then visit <http://127.0.0.1:8000/admin/>.
 
-After securely setting `DEMO_ACCOUNT_PASSWORD`, rerunning `py manage.py seed_profiles` updates these same twenty-four sample users and profiles instead of duplicating them. Each seed run applies the locally entered password to the sample accounts.
+After securely setting `DEMO_ACCOUNT_PASSWORD`, `py manage.py seed_profiles` updates these same twenty-four sample users and profiles instead of duplicating them. Local seed runs apply the locally entered password to the sample accounts; the Render service does not run this command automatically.
 
 ## Important workflows
 

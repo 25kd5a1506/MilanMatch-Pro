@@ -1,10 +1,14 @@
+import csv
 import os
+import secrets
 from datetime import date
+from pathlib import Path
 
 from django.contrib.auth.models import User
 from django.contrib.auth.hashers import make_password
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
 
 from profiles.models import Profile
 
@@ -40,6 +44,17 @@ SAMPLE_PROFILES = [
 class Command(BaseCommand):
     help = "Create or update 24 fictional adult Telugu-speaking women from Andhra Pradesh and Telangana."
 
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--generate-passwords",
+            action="store_true",
+            help="Generate a unique password for each fictional account.",
+        )
+        parser.add_argument(
+            "--credentials-file",
+            help="Write generated credentials to a new private file outside the project.",
+        )
+
     def handle(self, *args, **options):
         if not settings.DEBUG and not (
             settings.PUBLIC_DEMO_MODE and settings.ALLOW_PUBLIC_DEMO_ACCOUNTS
@@ -47,12 +62,95 @@ class Command(BaseCommand):
             raise CommandError(
                 "Seeding demo accounts is disabled outside DEBUG mode unless fictional public demo mode is enabled."
             )
+
+        if options["generate_passwords"]:
+            self._seed_with_generated_passwords(options["credentials_file"])
+            return
+
+        if options["credentials_file"]:
+            raise CommandError("--credentials-file requires --generate-passwords.")
         demo_password = os.environ.get("DEMO_ACCOUNT_PASSWORD")
         if not demo_password:
             raise CommandError(
                 "Set DEMO_ACCOUNT_PASSWORD in the environment before seeding demo accounts."
             )
-        demo_password_hash = make_password(demo_password)
+
+        self._seed_accounts(
+            {f"sample_{index:02}": demo_password for index in range(1, len(SAMPLE_PROFILES) + 1)}
+        )
+        self.stdout.write(
+            self.style.SUCCESS(
+                f"Seeded {len(SAMPLE_PROFILES)} fictional adult demo accounts."
+            )
+        )
+
+    def _seed_with_generated_passwords(self, credentials_file):
+        if not (settings.PUBLIC_DEMO_MODE and settings.ALLOW_PUBLIC_DEMO_ACCOUNTS):
+            raise CommandError(
+                "Unique production demo passwords require fictional public demo mode."
+            )
+        if not credentials_file:
+            raise CommandError(
+                "--credentials-file is required with --generate-passwords."
+            )
+
+        destination = Path(credentials_file).expanduser().resolve()
+        try:
+            destination.relative_to(settings.BASE_DIR.resolve())
+        except ValueError:
+            pass
+        else:
+            raise CommandError(
+                "The credentials file must be outside the project directory."
+            )
+        if not destination.parent.is_dir():
+            raise CommandError("The credentials file's parent directory must exist.")
+
+        passwords = {}
+        used_passwords = set()
+        for index in range(1, len(SAMPLE_PROFILES) + 1):
+            password = secrets.token_urlsafe(24)
+            while password in used_passwords:
+                password = secrets.token_urlsafe(24)
+            username = f"sample_{index:02}"
+            passwords[username] = password
+            used_passwords.add(password)
+        descriptor = None
+        try:
+            descriptor = os.open(
+                destination,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                0o600,
+            )
+        except FileExistsError as error:
+            raise CommandError(
+                "The credentials file already exists; choose a new private path."
+            ) from error
+        except OSError as error:
+            raise CommandError("Could not securely create the credentials file.") from error
+
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as output:
+                writer = csv.writer(output)
+                writer.writerow(("username", "password"))
+                writer.writerows(passwords.items())
+                output.flush()
+                os.fsync(output.fileno())
+            os.chmod(destination, 0o600)
+            with transaction.atomic():
+                self._seed_accounts(passwords)
+        except Exception:
+            destination.unlink(missing_ok=True)
+            raise
+
+        self.stdout.write(
+            self.style.SUCCESS(
+                f"Seeded {len(SAMPLE_PROFILES)} fictional demo accounts. "
+                f"Private credentials file: {destination}"
+            )
+        )
+
+    def _seed_accounts(self, passwords):
         for index, row in enumerate(SAMPLE_PROFILES, start=1):
             name, city, education, profession, dob, interests, about, lifestyle = row
             username = f"sample_{index:02}"
@@ -67,8 +165,9 @@ class Command(BaseCommand):
             if not user.is_active:
                 user.is_active = True
                 user_changed = True
-            if not user.check_password(demo_password):
-                user.password = demo_password_hash
+            password = passwords[username]
+            if not user.check_password(password):
+                user.password = make_password(password)
                 user_changed = True
             if user_changed:
                 user.save(update_fields=["email", "is_active", "password"])
@@ -89,9 +188,3 @@ class Command(BaseCommand):
                     "is_visible": True,
                 },
             )
-        self.stdout.write(
-            self.style.SUCCESS(
-                "Seeded 24 fictional adult Telugu-speaking women with demo accounts "
-                "(safe to run again)."
-            )
-        )
